@@ -10,6 +10,7 @@ module axi_full_tb;
     reg  [31:0] user_addr;
     reg  [7:0]  user_burst_len;
     reg  [31:0] user_wdata;
+
     wire [31:0] user_rdata;
     wire        user_wdata_req;
     wire        user_rdata_valid;
@@ -25,6 +26,16 @@ module axi_full_tb;
     wire [3:0]  awcache, arcache, wstrb;
     wire        awvalid, awready, wvalid, wready, wlast;
     wire        bvalid, bready, arvalid, arready, rvalid, rready, rlast;
+
+    reg [31:0] test_data_wr [0:63];
+    reg [31:0] test_data_rd [0:63];
+
+    integer beat_wr_idx;
+    integer beat_rd_idx;
+    integer pass_count;
+    integer fail_count;
+    integer i;
+    integer timeout;
 
     always #5 clk = ~clk;
 
@@ -139,135 +150,258 @@ module axi_full_tb;
         .s_axi_rready(rready)
     );
 
-    reg [31:0] test_data_wr [0:15];
-    reg [31:0] test_data_rd [0:15];
-    integer beat_wr_idx;
-    integer beat_rd_idx;
-    integer pass_count = 0;
-    integer fail_count = 0;
-
     always @(posedge clk) begin
         if (user_wdata_req) begin
-            beat_wr_idx <= beat_wr_idx + 1;
-            user_wdata  <= test_data_wr[beat_wr_idx + 1];
+            beat_wr_idx = beat_wr_idx + 1;
+
+            if (beat_wr_idx < 64)
+                user_wdata = test_data_wr[beat_wr_idx];
         end
     end
 
     always @(posedge clk) begin
         if (user_rdata_valid) begin
-            test_data_rd[beat_rd_idx] <= user_rdata;
-            beat_rd_idx <= beat_rd_idx + 1;
+            if (beat_rd_idx < 64) begin
+                test_data_rd[beat_rd_idx] = user_rdata;
+                beat_rd_idx = beat_rd_idx + 1;
+            end
         end
     end
 
-    task do_burst_write;
-        input [31:0] start_addr;
-        input [7:0]  num_beats;
+    task burst_write;
+        input [31:0] addr;
+        input [7:0] beats;
+
         begin
+            beat_wr_idx = 0;
+            user_addr = addr;
+            user_burst_len = beats - 1;
+            user_wdata = test_data_wr[0];
+
             @(posedge clk);
-            beat_wr_idx      = 0;
-            user_addr        = start_addr;
-            user_burst_len   = num_beats - 1;
-            user_wdata       = test_data_wr[0];
             user_start_write = 1'b1;
 
             @(posedge clk);
             user_start_write = 1'b0;
 
-            while (!user_write_done) @(posedge clk);
-            @(posedge clk);
+            timeout = 0;
+
+            while (!user_write_done && timeout < 1000) begin
+                @(posedge clk);
+                timeout = timeout + 1;
+            end
+
+            if (timeout >= 1000) begin
+                $display("[FAIL] WRITE TIMEOUT addr=%08h beats=%0d",
+                         addr, beats);
+                fail_count = fail_count + 1;
+                $finish;
+            end
         end
     endtask
 
-    task do_burst_read;
-        input [31:0] start_addr;
-        input [7:0]  num_beats;
+    task burst_read;
+        input [31:0] addr;
+        input [7:0] beats;
+
         begin
+            beat_rd_idx = 0;
+            user_addr = addr;
+            user_burst_len = beats - 1;
+
             @(posedge clk);
-            beat_rd_idx     = 0;
-            user_addr       = start_addr;
-            user_burst_len  = num_beats - 1;
             user_start_read = 1'b1;
 
             @(posedge clk);
             user_start_read = 1'b0;
 
-            while (!user_read_done) @(posedge clk);
-            @(posedge clk);
+            timeout = 0;
+
+            while (!user_read_done && timeout < 1000) begin
+                @(posedge clk);
+                timeout = timeout + 1;
+            end
+
+            if (timeout >= 1000) begin
+                $display("[FAIL] READ TIMEOUT addr=%08h beats=%0d",
+                         addr, beats);
+                fail_count = fail_count + 1;
+                $finish;
+            end
         end
     endtask
 
-    task verify_burst;
-        input [7:0] num_beats;
+    task check_data;
+        input [7:0] beats;
         integer j;
-        reg match;
+        reg pass;
+
         begin
-            match = 1'b1;
-            for (j = 0; j < num_beats; j = j + 1) begin
+            pass = 1'b1;
+
+            for (j = 0; j < beats; j = j + 1) begin
                 if (test_data_rd[j] !== test_data_wr[j]) begin
-                    $display("    [ERROR] Beat %0d mismatch: Expected 0x%08h, Got 0x%08h", j, test_data_wr[j], test_data_rd[j]);
-                    match = 1'b0;
+                    $display("[FAIL] Beat %0d Expected=%08h Got=%08h",
+                             j,
+                             test_data_wr[j],
+                             test_data_rd[j]);
+                    pass = 1'b0;
                 end
             end
-            if (match) begin
-                $display("    [PASS] Burst length %0d beats data matched perfectly!", num_beats);
+
+            if (pass) begin
+                $display("[PASS] %0d beat burst", beats);
                 pass_count = pass_count + 1;
-            end else begin
-                $display("    [FAIL] Burst length %0d beats verification failed.", num_beats);
+            end
+            else begin
                 fail_count = fail_count + 1;
             end
         end
     endtask
 
-    integer i;
     initial begin
-        clk              = 1'b0;
-        rst_n            = 1'b0;
+        $dumpfile("axi_full_tb.vcd");
+        $dumpvars(0, axi_full_tb);
+
+        clk = 1'b0;
+        rst_n = 1'b0;
+
         user_start_write = 1'b0;
-        user_start_read  = 1'b0;
-        user_addr        = 32'd0;
-        user_burst_len   = 8'd0;
-        user_wdata       = 32'd0;
-        beat_wr_idx      = 0;
-        beat_rd_idx      = 0;
+        user_start_read = 1'b0;
+        user_addr = 32'd0;
+        user_burst_len = 8'd0;
+        user_wdata = 32'd0;
+
+        beat_wr_idx = 0;
+        beat_rd_idx = 0;
+        pass_count = 0;
+        fail_count = 0;
+
+        for (i = 0; i < 64; i = i + 1) begin
+            test_data_wr[i] = 32'd0;
+            test_data_rd[i] = 32'd0;
+        end
 
         #20;
         rst_n = 1'b1;
         #20;
 
-        $display("=== AXI4 PROTOCOL VERIFICATION ===");
+        $display("");
+        $display("========================================");
+        $display("       AXI4 FULL TESTBENCH");
+        $display("========================================");
+
+        $display("");
+        $display("[TEST 1] Single Beat");
 
         test_data_wr[0] = 32'hA1B2C3D4;
-        do_burst_write(32'h00000010, 1);
-        do_burst_read(32'h00000010, 1);
-        verify_burst(1);
+
+        burst_write(32'h00000010, 1);
+        burst_read (32'h00000010, 1);
+        check_data(1);
+
+        $display("");
+        $display("[TEST 2] 2 Beat Burst");
 
         test_data_wr[0] = 32'h11112222;
         test_data_wr[1] = 32'h33334444;
-        test_data_wr[2] = 32'h55556666;
-        test_data_wr[3] = 32'h77778888;
-        do_burst_write(32'h00000040, 4);
-        do_burst_read(32'h00000040, 4);
-        verify_burst(4);
 
-        for (i = 0; i < 8; i = i + 1) test_data_wr[i] = 32'hA0000000 + i;
-        do_burst_write(32'h00000080, 8);
-        do_burst_read(32'h00000080, 8);
-        verify_burst(8);
+        burst_write(32'h00000020, 2);
+        burst_read (32'h00000020, 2);
+        check_data(2);
 
-        for (i = 0; i < 16; i = i + 1) test_data_wr[i] = 32'hDEAD0000 + i;
-        do_burst_write(32'h00000100, 16);
-        do_burst_read(32'h00000100, 16);
-        verify_burst(16);
+        $display("");
+        $display("[TEST 3] 4 Beat Burst");
 
-        for (i = 0; i < 4; i = i + 1) test_data_wr[i] = 32'hCAFE0000 + i;
-        do_burst_write(32'h00000200, 4);
-        do_burst_read(32'h00000200, 4);
-        verify_burst(4);
+        test_data_wr[0] = 32'h11110000;
+        test_data_wr[1] = 32'h22220000;
+        test_data_wr[2] = 32'h33330000;
+        test_data_wr[3] = 32'h44440000;
 
-        $display("=== RESULTS: %0d PASSED, %0d FAILED ===", pass_count, fail_count);
+        burst_write(32'h00000040, 4);
+        burst_read (32'h00000040, 4);
+        check_data(4);
+
+        $display("");
+        $display("[TEST 4] 8 Beat Burst");
+
+        for (i = 0; i < 8; i = i + 1)
+            test_data_wr[i] = 32'hA0000000 + i;
+
+        burst_write(32'h00000080, 8);
+        burst_read (32'h00000080, 8);
+        check_data(8);
+
+        $display("");
+        $display("[TEST 5] 16 Beat Burst");
+
+        for (i = 0; i < 16; i = i + 1)
+            test_data_wr[i] = 32'hDEAD0000 + i;
+
+        burst_write(32'h00000100, 16);
+        burst_read (32'h00000100, 16);
+        check_data(16);
+
+        $display("");
+        $display("[TEST 6] Alternating Pattern");
+
+        test_data_wr[0] = 32'hAAAAAAAA;
+        test_data_wr[1] = 32'h55555555;
+        test_data_wr[2] = 32'hAAAAAAAA;
+        test_data_wr[3] = 32'h55555555;
+        test_data_wr[4] = 32'hAAAAAAAA;
+        test_data_wr[5] = 32'h55555555;
+        test_data_wr[6] = 32'hAAAAAAAA;
+        test_data_wr[7] = 32'h55555555;
+
+        burst_write(32'h00000200, 8);
+        burst_read (32'h00000200, 8);
+        check_data(8);
+
+        $display("");
+        $display("[TEST 7] Boundary Data");
+
+        test_data_wr[0] = 32'h00000000;
+        test_data_wr[1] = 32'hFFFFFFFF;
+        test_data_wr[2] = 32'h80000000;
+        test_data_wr[3] = 32'h7FFFFFFF;
+        test_data_wr[4] = 32'h0000FFFF;
+        test_data_wr[5] = 32'hFFFF0000;
+        test_data_wr[6] = 32'h00000001;
+        test_data_wr[7] = 32'h80000001;
+
+        burst_write(32'h00000240, 8);
+        burst_read (32'h00000240, 8);
+        check_data(8);
+
+        $display("");
+        $display("[TEST 8] 32 Beat Burst");
+
+        for (i = 0; i < 32; i = i + 1)
+            test_data_wr[i] = 32'h32000000 + i;
+
+        burst_write(32'h00000300, 32);
+        burst_read (32'h00000300, 32);
+        check_data(32);
+
+        $display("");
+        $display("[TEST 9] 64 Beat Burst");
+
+        for (i = 0; i < 64; i = i + 1)
+            test_data_wr[i] = 32'h64000000 + i;
+
+        burst_write(32'h00000500, 64);
+        burst_read (32'h00000500, 64);
+        check_data(64);
+
+        $display("");
+        $display("========================================");
+        $display("PASSED = %0d", pass_count);
+        $display("FAILED = %0d", fail_count);
+        $display("========================================");
 
         #50;
+
         $finish;
     end
 

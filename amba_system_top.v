@@ -1,8 +1,3 @@
-//=============================================================================
-// Module: amba_system_top
-// Description: Complete System Top integrating DMA Controller, AXI Interconnect,
-//              and System Memory Slave for Memory-to-Memory transfers.
-//=============================================================================
 `timescale 1ns / 1ps
 
 module amba_system_top #(
@@ -16,7 +11,6 @@ module amba_system_top #(
     input  wire                             clk,
     input  wire                             rst_n,
 
-    // APB Slave Configuration Interface
     input  wire                             psel,
     input  wire                             penable,
     input  wire                             pwrite,
@@ -26,14 +20,12 @@ module amba_system_top #(
     output wire                             pready,
     output wire                             pslverr,
 
-    // Status / Interrupt Signals
     output wire                             interrupt,
     output wire                             status_busy,
     output wire                             status_done,
     output wire                             status_error
 );
 
-    // Interconnect wires (DMA Master -> Interconnect)
     wire [C_AXI_ID_WIDTH-1:0]       dma_awid;
     wire [C_AXI_ADDR_WIDTH-1:0]     dma_awaddr;
     wire [7:0]                      dma_awlen;
@@ -74,7 +66,6 @@ module amba_system_top #(
     wire                            dma_rvalid;
     wire                            dma_rready;
 
-    // Interconnect wires (Interconnect -> Slave)
     wire [C_AXI_ID_WIDTH-1:0]       mem_awid;
     wire [C_AXI_ADDR_WIDTH-1:0]     mem_awaddr;
     wire [7:0]                      mem_awlen;
@@ -115,7 +106,6 @@ module amba_system_top #(
     wire                            mem_rvalid;
     wire                            mem_rready;
 
-    // 1. DMA Controller Instance
     dma_controller #(
         .C_M_AXI_ID_WIDTH(C_AXI_ID_WIDTH),
         .C_M_AXI_ADDR_WIDTH(C_AXI_ADDR_WIDTH),
@@ -181,7 +171,6 @@ module amba_system_top #(
         .status_error_out(status_error)
     );
 
-    // 2. AXI Interconnect Instance
     axi_interconnect #(
         .C_AXI_ID_WIDTH(C_AXI_ID_WIDTH),
         .C_AXI_ADDR_WIDTH(C_AXI_ADDR_WIDTH),
@@ -271,7 +260,6 @@ module amba_system_top #(
         .m_axi_rready(mem_rready)
     );
 
-    // 3. System Memory Slave Instance
     axi_full_slave #(
         .C_S_AXI_ID_WIDTH(C_AXI_ID_WIDTH),
         .C_S_AXI_ADDR_WIDTH(C_AXI_ADDR_WIDTH),

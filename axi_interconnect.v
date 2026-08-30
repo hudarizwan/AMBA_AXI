@@ -1,8 +1,3 @@
-//=============================================================================
-// Module: axi_interconnect
-// Description: Simple 1-to-1 or multi-master AXI Interconnect connecting
-//              the DMA Controller master to the System Memory Slave.
-//=============================================================================
 `timescale 1ns / 1ps
 
 module axi_interconnect #(
@@ -13,7 +8,6 @@ module axi_interconnect #(
     input  wire                             aclk,
     input  wire                             aresetn,
 
-    // Master Side (From DMA)
     input  wire [C_AXI_ID_WIDTH-1:0]        s_axi_awid,
     input  wire [C_AXI_ADDR_WIDTH-1:0]      s_axi_awaddr,
     input  wire [7:0]                       s_axi_awlen,
@@ -54,7 +48,6 @@ module axi_interconnect #(
     output wire                             s_axi_rvalid,
     input  wire                             s_axi_rready,
 
-    // Slave Side (To System Memory Slave)
     output wire [C_AXI_ID_WIDTH-1:0]        m_axi_awid,
     output wire [C_AXI_ADDR_WIDTH-1:0]      m_axi_awaddr,
     output wire [7:0]                       m_axi_awlen,
@@ -96,7 +89,6 @@ module axi_interconnect #(
     output wire                             m_axi_rready
 );
 
-    // Direct pass-through routing
     assign m_axi_awid    = s_axi_awid;
     assign m_axi_awaddr  = s_axi_awaddr;
     assign m_axi_awlen   = s_axi_awlen;
